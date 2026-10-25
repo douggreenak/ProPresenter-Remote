@@ -93,7 +93,10 @@ final class ProPresenterViewModel {
     // MARK: - Dependencies
 
     private let api = ProPresenterAPI()
-    private let webSocket = WebSocketManager()
+    private let statusStream = StatusStream()
+    private var lastSlideStatus: (index: Int, uuid: String?)?
+    private var activeFetchTask: Task<Void, Never>?
+    private var activeFetchQueued = false
     private var pollTask: Task<Void, Never>?
     private var presentationCache: [String: Presentation] = [:]
     private var statusFetchID: UInt64 = 0
@@ -198,8 +201,20 @@ final class ProPresenterViewModel {
         companionShowNumbers = UserDefaults.standard.bool(forKey: "co_numbers")
         confirmMacros = UserDefaults.standard.object(forKey: "pp_confirm_macros") as? Bool ?? true
 
-        webSocket.onSlideChanged = { [weak self] in
-            Task { await self?.fetchSlideStatus() }
+        // ProPresenter pushes slide and item changes the moment they happen; reacting to those (instead
+        // of asking once a second) is what keeps this app in step with a slide run from ProPresenter.
+        statusStream.onSlideIndex = { [weak self] index, uuid, _ in
+            self?.handleStreamSlide(index: index, uuid: uuid)
+        }
+        statusStream.onPlaylistActive = { [weak self] item, _ in
+            self?.handleStreamPlaylistActive(itemUUID: item)
+        }
+        statusStream.onPresentationChanged = { [weak self] in
+            self?.scheduleContentRefresh()
+        }
+        statusStream.onLayers = { [weak self] announcements in
+            guard let self, announcements != (self.announcementLayer != nil) else { return }
+            Task { await self.refreshAnnouncementLayer() }
         }
     }
 
@@ -224,7 +239,7 @@ final class ProPresenterViewModel {
             isConnected = true
             connectionHealthy = true
             pollFailureCount = 0
-            webSocket.connect(host: host, port: portInt)
+            statusStream.start(host: host, port: portInt)
             await refreshAll()
             startPolling()
         } catch {
@@ -266,7 +281,7 @@ final class ProPresenterViewModel {
     }
 
     /// The app is back in front after being in the background: ProPresenter has moved on, the
-    /// websocket may be dead, and the grid is showing whatever was open when it left. Re-read
+    /// status stream may be dead, and the grid is showing whatever was open when it left. Re-read
     /// everything and snap back to the live slide. Never triggers anything.
     func resume() async {
         guard !host.isEmpty else { return }
@@ -277,7 +292,7 @@ final class ProPresenterViewModel {
         beginResync()
         defer { endResync() }
         userOverrodeSelection = false
-        webSocket.connect(host: host, port: portInt)
+        statusStream.start(host: host, port: portInt)
         await refreshAll()
         await goToLive()
     }
@@ -285,7 +300,7 @@ final class ProPresenterViewModel {
     func disconnect() {
         pollTask?.cancel()
         pollTask = nil
-        webSocket.disconnect()
+        statusStream.stop()
         isConnected = false
         connectionHealthy = false
         connectionError = nil
@@ -320,9 +335,14 @@ final class ProPresenterViewModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self else { return }
-                await self.fetchSlideStatus()
+                // While the push stream is delivering, polling is only a safety net; if it goes quiet the
+                // poll goes back to once a second by itself.
+                let streaming = self.statusStream.isReceiving
+                if !streaming || tick % 5 == 4 {
+                    await self.fetchSlideStatus()
+                }
                 tick += 1
-                if tick % 2 == 0 {
+                if tick % (streaming ? 6 : 2) == 0 {
                     await self.refreshAnnouncementLayer()
                 }
                 if tick % Self.contentRefreshTicks == 0 {
@@ -339,18 +359,32 @@ final class ProPresenterViewModel {
         if layer != announcementLayer { announcementLayer = layer }
     }
 
-    /// The websocket announces slide *changes*, but ProPresenter has no event for slide
-    /// *edits* — so enabling or disabling a slide never reaches a presentation we already
-    /// cached. Re-read the visible one and swap it in only when the slides actually differ,
-    /// so an untouched presentation doesn't churn the grid every few seconds.
+    private var contentRefreshTask: Task<Void, Never>?
+
+    /// ProPresenter re-sent the live presentation: look for edits shortly, once, however many arrive.
+    private func scheduleContentRefresh() {
+        contentRefreshTask?.cancel()
+        contentRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await self?.refreshSelectedPresentation()
+        }
+    }
+
+    /// ProPresenter has no event for slide *edits* in a presentation that isn't live, and its push for the
+    /// live one is only a hint - so whatever is on screen is re-read every few seconds, and swapped in
+    /// only when its slides actually differ, so an untouched presentation doesn't churn the grid. When
+    /// they do differ (slides added, removed or changed) the thumbnails are fetched again too: they are
+    /// addressed by position, so a cached picture would otherwise sit under the wrong slide.
     private func refreshSelectedPresentation() async {
         guard isConnected, let current = selectedPresentation else { return }
 
-        // Only the live item is re-read in the background. An item that is merely being browsed is left
-        // alone (Refresh reloads it): asking ProPresenter for it over and over is exactly the kind of
-        // traffic that can disturb its own window.
-        guard current.uuid == livePresentationUUID else { return }
-        let fetched = try? await api.fetchActivePresentation(host: host, port: portInt, arrangementUUID: current.arrangementUUID)
+        let fetched: Presentation?
+        if isLive(current) {
+            fetched = try? await api.fetchActivePresentation(host: host, port: portInt, arrangementUUID: current.arrangementUUID)
+        } else {
+            fetched = try? await api.fetchPresentation(host: host, port: portInt, uuid: current.uuid, arrangementUUID: current.arrangementUUID)
+        }
 
         // Selection can change while the fetch is in flight; don't clobber it.
         guard var updated = fetched,
@@ -361,8 +395,12 @@ final class ProPresenterViewModel {
         updated.itemUUID = current.itemUUID
         updated.playlistUUID = current.playlistUUID
         updated.playlistItemIndex = current.playlistItemIndex
+        updated.previewOnly = false
         presentationCache["\(updated.uuid)|\(updated.arrangementUUID ?? "")"] = updated
         selectedPresentation = updated
+        ThumbnailImage.clearCache()
+        contentGeneration += 1
+        remapLiveSlide()
     }
 
     // MARK: - Data Loading
@@ -423,7 +461,26 @@ final class ProPresenterViewModel {
         }
     }
 
+    /// Re-reads what is live and follows it. Several signals can ask for this at once (a slide push, an
+    /// item push, a refresh); they share one run, and one more follows if a request came in meanwhile.
     func fetchActivePresentation() async {
+        if let running = activeFetchTask {
+            activeFetchQueued = true
+            await running.value
+            return
+        }
+        let task = Task { @MainActor in
+            repeat {
+                activeFetchQueued = false
+                await performFetchActivePresentation()
+            } while activeFetchQueued
+        }
+        activeFetchTask = task
+        await task.value
+        activeFetchTask = nil
+    }
+
+    private func performFetchActivePresentation() async {
         // Hop 1 (authoritative): ask ProPresenter directly which playlist item is live and
         // what arrangement it pins, instead of guessing by matching the live UUID against
         // whatever playlist happens to be loaded. This stays correct even when the same song
@@ -581,31 +638,71 @@ final class ProPresenterViewModel {
         if pollFailureCount != 0 { pollFailureCount = 0 }
         if !connectionHealthy { connectionHealthy = true }
 
-        let previousUUID = livePresentationUUID
-        let triggerIdx = status.slideIndex
-        rejoinLiveIfViewingIt()
+        await applySlideStatus(index: status.slideIndex, uuid: status.presentationUUID, viaPoll: true)
+    }
 
-        let recentTrigger = lastUserTrigger.map { ContinuousClock.now - $0 < .milliseconds(1500) } ?? false
-        if !recentTrigger {
-            if let pres = selectedPresentation,
-               pres.uuid == (status.presentationUUID ?? livePresentationUUID),
-               let candidates = pres.triggerToDisplayMap[triggerIdx],
-               !candidates.isEmpty {
-                let mapped = candidates.first(where: { $0 >= liveSlideIndex }) ?? candidates.first!
-                if liveSlideIndex != mapped { liveSlideIndex = mapped }
-            } else if liveSlideIndex != triggerIdx {
-                liveSlideIndex = triggerIdx
+    /// A slide change pushed by ProPresenter. It carries the whole status, so nothing is fetched.
+    private func handleStreamSlide(index: Int, uuid: String?) {
+        statusFetchID += 1   // any poll still in flight is now older than this
+        if pollFailureCount != 0 { pollFailureCount = 0 }
+        if !connectionHealthy { connectionHealthy = true }
+        Task { await applySlideStatus(index: index, uuid: uuid, viaPoll: false) }
+    }
+
+    /// ProPresenter's live playlist item changed. If it isn't the one being followed, follow it.
+    private func handleStreamPlaylistActive(itemUUID: String?) {
+        Task {
+            await refreshAnnouncementLayer()
+            if let itemUUID, itemUUID != liveItemUUID {
+                await fetchActivePresentation()
             }
         }
+    }
 
-        if let uuid = status.presentationUUID {
-            livePresentationUUID = uuid
-            if uuid != previousUUID {
-                await fetchActivePresentation()
-            } else if await liveItemChanged() {
-                // A different row of the same presentation went live (a song that appears twice).
-                await fetchActivePresentation()
+    private func applySlideStatus(index triggerIdx: Int, uuid statusUUID: String?, viaPoll: Bool) async {
+        lastSlideStatus = (triggerIdx, statusUUID)
+        let previousUUID = livePresentationUUID
+        rejoinLiveIfViewingIt()
+        remapLiveSlide()
+
+        guard let uuid = statusUUID else { return }
+        livePresentationUUID = uuid
+        if uuid != previousUUID {
+            // Show the new live item straight away from what is already cached; the real fetch below
+            // then confirms it. Skipped when the user is deliberately on another item.
+            if !userOverrodeSelection, let row = liveRow(for: uuid),
+               var cached = presentationCache["\(row.uuid)|\(row.arrangementUUID ?? "")"],
+               selectedPresentation?.listID != row.listID {
+                cached.itemUUID = row.itemUUID
+                cached.playlistUUID = row.playlistUUID
+                cached.playlistItemIndex = row.playlistItemIndex
+                selectedPresentation = cached
+                remapLiveSlide()
             }
+            await fetchActivePresentation()
+        } else if viaPoll, !statusStream.isReceiving, await liveItemChanged() {
+            // A different row of the same presentation went live (a song that appears twice). Only
+            // needed when polling; the stream reports the item change itself.
+            await fetchActivePresentation()
+        }
+    }
+
+    /// Works out which slide of the presentation on screen the last reported cue is, accounting for
+    /// arrangements that repeat or skip slides. Re-run whenever the presentation on screen changes, since
+    /// a pushed status isn't repeated.
+    private func remapLiveSlide() {
+        guard let status = lastSlideStatus else { return }
+        // Our own click is already shown; a status that was in flight before it must not undo that.
+        let recentTrigger = lastUserTrigger.map { ContinuousClock.now - $0 < .milliseconds(500) } ?? false
+        guard !recentTrigger else { return }
+        if let pres = selectedPresentation,
+           pres.uuid == (status.uuid ?? livePresentationUUID),
+           let candidates = pres.triggerToDisplayMap[status.index],
+           !candidates.isEmpty {
+            let mapped = candidates.first(where: { $0 >= liveSlideIndex }) ?? candidates.first!
+            if liveSlideIndex != mapped { liveSlideIndex = mapped }
+        } else if liveSlideIndex != status.index {
+            liveSlideIndex = status.index
         }
     }
 
@@ -649,6 +746,8 @@ final class ProPresenterViewModel {
             cached.playlistUUID = presentation.playlistUUID
             cached.playlistItemIndex = presentation.playlistItemIndex
             selectedPresentation = cached
+            // Shown at once, but it may be stale (edited in ProPresenter since it was cached): check.
+            Task { await refreshSelectedPresentation() }
             return
         }
 
@@ -740,13 +839,19 @@ final class ProPresenterViewModel {
         if let playlist = pres.playlistUUID { livePlaylistUUID = playlist }
         rejoinLiveIfViewingIt()
         lastUserTrigger = .now
-        #if os(iOS)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
 
         if isAlreadyLive {
-            try? await api.triggerActiveCue(host: host, port: portInt, index: apiIndex)
+            // The request goes out first; the haptic (whose engine can take a moment to wake) follows.
+            let host = self.host, port = portInt
+            let request = Task { [api] in try? await api.triggerActiveCue(host: host, port: port, index: apiIndex) }
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            _ = await request.value
         } else if let route = playlistRoute {
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
             let host = self.host, port = portInt, uuid = pres.uuid, itemUUID = pres.itemUUID
             let work = Task { [api] in
                 let focused = await api.focusPlaylistItem(host: host, port: port, playlistUUID: route.playlist, itemIndex: route.item, itemUUID: itemUUID)
@@ -765,6 +870,9 @@ final class ProPresenterViewModel {
                 await fetchActivePresentation()
             }
         } else {
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
             try? await api.triggerSlide(host: host, port: portInt, uuid: pres.uuid, index: apiIndex)
         }
     }

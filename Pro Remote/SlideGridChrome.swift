@@ -91,23 +91,35 @@ struct PresentationStatusBadges: View {
             }
 
             if viewModel.isViewingLivePresentation {
-                PhaseAnimator([false, true]) { isGlowing in
-                    Text("LIVE")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(ProPresenterViewModel.liveColor, in: Capsule())
-                        .shadow(color: ProPresenterViewModel.liveColor.opacity(isGlowing ? 0.5 : 0), radius: isGlowing ? 5 : 0)
-                } animation: { _ in
-                    .easeInOut(duration: 1.5)
-                }
+                LiveBadge(glowRadius: 5)
             }
 
             AnnouncementLayerIndicator()
         }
         .animation(.easeInOut(duration: 0.3), value: viewModel.isViewingLivePresentation)
         .animation(.easeInOut(duration: 0.3), value: viewModel.announcementLayer)
+    }
+}
+
+/// The pulsing LIVE capsule. The glow is computed from the clock instead of being driven by a repeating
+/// SwiftUI animation: a repeating animation also animated the badge's *position*, so after a rotation
+/// it drifted slowly into place. With nothing animated here, layout changes are applied instantly.
+struct LiveBadge: View {
+    var glowRadius: CGFloat = 5
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { context in
+            // 0...1 and back every three seconds.
+            let glow = (sin(context.date.timeIntervalSinceReferenceDate * 2 * .pi / 3) + 1) / 2
+            Text("LIVE")
+                .font(.system(size: 9, weight: .heavy))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(ProPresenterViewModel.liveColor, in: Capsule())
+                .shadow(color: ProPresenterViewModel.liveColor.opacity(0.5 * glow), radius: glowRadius * glow)
+        }
+        .fixedSize()
     }
 }
 

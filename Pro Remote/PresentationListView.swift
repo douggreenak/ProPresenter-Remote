@@ -346,17 +346,7 @@ private struct PresentationRow: View {
                 }
 
                 if isLive {
-                    PhaseAnimator([false, true]) { isGlowing in
-                        Text("LIVE")
-                            .font(.system(size: 9, weight: .heavy))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(ProPresenterViewModel.liveColor, in: Capsule())
-                            .shadow(color: ProPresenterViewModel.liveColor.opacity(isGlowing ? 0.5 : 0), radius: isGlowing ? 4 : 0)
-                    } animation: { _ in
-                        .easeInOut(duration: 1.5)
-                    }
+                    LiveBadge(glowRadius: 4)
                     .padding(.trailing, 8)
                 }
             }

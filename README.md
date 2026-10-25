@@ -23,10 +23,11 @@ macOS will block it the first time because the build is not notarized; [`Release
 - **Follows ProPresenter** -- The view follows whichever playlist item is live, even when the same presentation appears twice in a playlist, until you deliberately open a different item. Then it stays where you put it and shows *Go to Active*; Escape or Go to Active rejoins the live item.
 - **Announcement layer** -- When something is running on ProPresenter's announcement layer (for example a loop sent to outside TVs), its playlist row gets a blue TV mark and an "Announcements" capsule appears next to LIVE. It is independent of the live slide.
 - **ProPresenter follows you** -- Clicking a slide that starts a different item starts that exact playlist item in ProPresenter (not the library copy of the song), so ProPresenter's own window moves to it too, even across playlists. Browsing items in the app never changes anything in ProPresenter.
+- **Edits show up on their own** -- Slides added, removed or reordered in ProPresenter appear in the app within a few seconds (the live one near-instantly), pictures included. Refresh is only for a full reload.
 - **Refresh on open** -- Opening the app, or coming back to it from the home screen, reloads everything from ProPresenter and jumps to the live slide. Slide controls stay locked until that finishes (and for a moment after), so the tap that opens the app can't fire a slide. The refresh button in the toolbar does the same full reload on demand: playlists, items, the live presentation, and every slide picture.
 - **Automatic Discovery** -- ProPresenter is found over Bonjour; pick it from a list in Settings instead of typing an address.
 - **Keyboard Shortcuts** -- Arrow keys, Space, Return, Escape, and Cmd+arrow shortcuts for hands-free control (see below).
-- **WebSocket Updates** -- Real-time slide change notifications with automatic reconnection and exponential backoff.
+- **Live Updates** -- ProPresenter pushes slide and playlist-item changes over its status stream, so a slide run from ProPresenter shows up here immediately. Reconnects on its own, with a slow poll as a safety net.
 - **Thumbnail & Presentation Caching** -- In-memory image cache and cached presentation data avoid flicker and minimize API calls (and keep ProPresenter from showing focus outlines).
 - **Accessibility** -- VoiceOver labels, traits, and hints throughout. Full keyboard navigation support.
 - **Haptic Feedback** -- Tactile response when triggering slides and pressing Stream Deck keys on iPhone and iPad.
@@ -107,7 +108,7 @@ The app is built with modern Swift concurrency and SwiftUI:
 | `ProPresenterViewModel.swift` | `@Observable` view model, app state and business logic |
 | `ProPresenterAPI.swift` | REST API client (actor-isolated) |
 | `ProPresenterDiscovery.swift` | Bonjour discovery of ProPresenter on the network |
-| `WebSocketManager.swift` | WebSocket connection for real-time slide updates |
+| `StatusStream.swift` | ProPresenter's push channel (`/v1/status/updates`): slide, item and layer changes as they happen |
 | `Models.swift` | Data models and API response types |
 | `KeepScreenAwake.swift` | Keeps the screen on while the app is in use |
 | `NotesView.swift` | Current/next slide preview with notes (not currently shown in the UI) |
@@ -148,8 +149,8 @@ ProPresenter won't share that item's slide details through its API, so Pro Remot
 
 ### Connection drops frequently
 
-- The app uses both HTTP polling (every 1 second) and a WebSocket connection for real-time updates.
-- If the connection badge turns yellow, the WebSocket is reconnecting with exponential backoff (3s, 6s, 12s, up to 30s).
+- The app listens to ProPresenter's push stream and also polls every few seconds as a safety net (every second if the stream goes quiet).
+- If the connection badge turns yellow, the stream and polls are both failing; the stream re-opens on its own.
 - Ensure your network is stable and the ProPresenter machine is not going to sleep.
 
 ### The first tap after opening the app does nothing
