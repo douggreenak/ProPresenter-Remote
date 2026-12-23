@@ -27,7 +27,31 @@ struct ContentView: View {
     @State private var wasInBackground = false
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
+    /// The window Remote switched to full screen, so closing Remote can switch it back. Nil if it
+    /// was already full screen, in which case it is left alone.
+    @State private var remoteFullScreenWindow: NSWindow?
     #endif
+
+    private func openRemote() {
+        #if os(macOS)
+        if let window = NSApp.keyWindow, !window.styleMask.contains(.fullScreen) {
+            remoteFullScreenWindow = window
+            window.toggleFullScreen(nil)
+        }
+        #endif
+        showRemote = true
+    }
+
+    private func closeRemote() {
+        guard showRemote else { return }
+        showRemote = false
+        #if os(macOS)
+        if let window = remoteFullScreenWindow, window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(nil)
+        }
+        remoteFullScreenWindow = nil
+        #endif
+    }
 
     /// macOS: if the Stream Deck is already in its own window, bring that forward instead of
     /// opening a second copy (two copies would fight over the same Companion surface).
@@ -44,6 +68,92 @@ struct ContentView: View {
     var body: some View {
         @Bindable var vm = viewModel
 
+        // A ZStack, so the sheets and launch work below stay attached while Remote replaces the grid.
+        ZStack {
+            #if os(macOS)
+            if showRemote {
+                RemoteView(onClose: closeRemote)
+            } else {
+                browser
+            }
+            #else
+            browser
+            #endif
+        }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showRemote) {
+            RemoteView(onClose: closeRemote)
+        }
+        .fullScreenCover(isPresented: $vm.showStreamDeck) {
+            StreamDeckView()
+        }
+        .fullScreenCover(isPresented: $vm.showMacros) {
+            MacrosView()
+        }
+        #else
+        .sheet(isPresented: $vm.showStreamDeck) {
+            StreamDeckView()
+                .frame(minWidth: 720, minHeight: 480)
+        }
+        .sheet(isPresented: $vm.showMacros) {
+            MacrosView()
+                .frame(minWidth: 720, minHeight: 480)
+        }
+        #endif
+        .sheet(isPresented: $vm.showSettings, onDismiss: {
+            // A Stream Deck requested from Settings opens only once Settings is fully gone.
+            if viewModel.pendingStreamDeck {
+                viewModel.pendingStreamDeck = false
+                if !focusPoppedOutDeck() { viewModel.showStreamDeck = true }
+            }
+        }) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { viewModel.showSettings = false }
+                        }
+                    }
+            }
+            #if os(macOS)
+            .frame(minWidth: 450, minHeight: 350)
+            #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Coming back from the home screen: ProPresenter has moved on and the websocket may
+            // have died while iOS had the app suspended, so catch up before anything is tappable.
+            if phase == .background {
+                wasInBackground = true
+            } else if phase == .active, wasInBackground {
+                wasInBackground = false
+                viewModel.lockInput(for: 1)
+                Task { await viewModel.resume() }
+            }
+        }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // The click that brings the window forward must not also land on a slide.
+            viewModel.lockInput(for: 0.6)
+        }
+        #endif
+        .task {
+            // Opening the app is a full refresh (connect() reloads everything) and the controls
+            // stay locked until it has finished.
+            if !viewModel.host.isEmpty && !viewModel.isConnected {
+                await viewModel.connect()
+            }
+            // With no server there is nothing to control, so open Settings rather than leave
+            // an empty grid. Only on launch, and only once: a dropped connection mid-service
+            // must never throw a sheet over the operator's slides — the status badge covers
+            // that case, and the websocket reconnects on its own.
+            if !viewModel.isConnected {
+                viewModel.showSettings = true
+            }
+        }
+    }
+
+    /// The normal screen: sidebar and slide grid.
+    private var browser: some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredColumn) {
             PresentationListView()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
@@ -156,7 +266,7 @@ struct ContentView: View {
 
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            showRemote = true
+                            openRemote()
                         } label: {
                             Image(systemName: "rectangle.on.rectangle.angled")
                         }
@@ -165,105 +275,52 @@ struct ContentView: View {
                     }
                 }
         }
-        .focusable()
-        .focusEffectDisabled()
-        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space, .return, .escape]) { press in
-            switch press.key {
-            case .rightArrow, .space, .return:
-                Task { await viewModel.triggerNext() }
-                return .handled
-            case .leftArrow:
-                Task { await viewModel.triggerPrevious() }
-                return .handled
-            case .downArrow:
-                Task { await viewModel.selectNextPresentation() }
-                return .handled
-            case .upArrow:
-                Task { await viewModel.selectPreviousPresentation() }
-                return .handled
-            case .escape:
-                if !viewModel.isViewingLivePresentation {
-                    Task { await viewModel.goToLive() }
+        .slideKeys {
+            if !viewModel.isViewingLivePresentation {
+                Task { await viewModel.goToLive() }
+            }
+        }
+    }
+}
+
+// MARK: - Slide Keys
+
+/// The keys that run slides, shared by the main grid and the Remote view. Only Escape differs.
+private struct SlideKeys: ViewModifier {
+    @Environment(ProPresenterViewModel.self) private var viewModel
+    @FocusState private var focused: Bool
+    let onEscape: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focused)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space, .return, .escape]) { press in
+                switch press.key {
+                case .rightArrow, .space, .return:
+                    Task { await viewModel.triggerNext() }
+                case .leftArrow:
+                    Task { await viewModel.triggerPrevious() }
+                case .downArrow:
+                    Task { await viewModel.selectNextPresentation() }
+                case .upArrow:
+                    Task { await viewModel.selectPreviousPresentation() }
+                case .escape:
+                    onEscape()
+                default:
+                    return .ignored
                 }
                 return .handled
-            default:
-                return .ignored
             }
-        }
-        #if os(iOS)
-        .fullScreenCover(isPresented: $showRemote) {
-            RemoteView()
-        }
-        .fullScreenCover(isPresented: $vm.showStreamDeck) {
-            StreamDeckView()
-        }
-        .fullScreenCover(isPresented: $vm.showMacros) {
-            MacrosView()
-        }
-        #else
-        .sheet(isPresented: $showRemote) {
-            RemoteView()
-                .frame(minWidth: 720, minHeight: 480)
-        }
-        .sheet(isPresented: $vm.showStreamDeck) {
-            StreamDeckView()
-                .frame(minWidth: 720, minHeight: 480)
-        }
-        .sheet(isPresented: $vm.showMacros) {
-            MacrosView()
-                .frame(minWidth: 720, minHeight: 480)
-        }
-        #endif
-        .sheet(isPresented: $vm.showSettings, onDismiss: {
-            // A Stream Deck requested from Settings opens only once Settings is fully gone.
-            if viewModel.pendingStreamDeck {
-                viewModel.pendingStreamDeck = false
-                if !focusPoppedOutDeck() { viewModel.showStreamDeck = true }
-            }
-        }) {
-            NavigationStack {
-                SettingsView()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { viewModel.showSettings = false }
-                        }
-                    }
-            }
-            #if os(macOS)
-            .frame(minWidth: 450, minHeight: 350)
-            #endif
-        }
-        .onChange(of: scenePhase) { _, phase in
-            // Coming back from the home screen: ProPresenter has moved on and the websocket may
-            // have died while iOS had the app suspended, so catch up before anything is tappable.
-            if phase == .background {
-                wasInBackground = true
-            } else if phase == .active, wasInBackground {
-                wasInBackground = false
-                viewModel.lockInput(for: 1)
-                Task { await viewModel.resume() }
-            }
-        }
-        #if os(macOS)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            // The click that brings the window forward must not also land on a slide.
-            viewModel.lockInput(for: 0.6)
-        }
-        #endif
-        .task {
-            // Opening the app is a full refresh (connect() reloads everything) and the controls
-            // stay locked until it has finished.
-            if !viewModel.host.isEmpty && !viewModel.isConnected {
-                await viewModel.connect()
-            }
-            // With no server there is nothing to control, so open Settings rather than leave
-            // an empty grid. Only on launch, and only once: a dropped connection mid-service
-            // must never throw a sheet over the operator's slides — the status badge covers
-            // that case, and the websocket reconnects on its own.
-            if !viewModel.isConnected {
-                viewModel.showSettings = true
-            }
-        }
+            // Keys only arrive while focused, and a view that has just replaced another isn't.
+            .task { focused = true }
+    }
+}
+
+extension View {
+    func slideKeys(onEscape: @escaping () -> Void) -> some View {
+        modifier(SlideKeys(onEscape: onEscape))
     }
 }
 

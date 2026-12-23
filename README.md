@@ -39,10 +39,12 @@ macOS will block it the first time because the build is not notarized; [`Release
 | Right arrow, Space, Return | Next slide |
 | Left arrow | Previous slide |
 | Down / Up arrow | Next / previous presentation |
-| Escape | Return to the live presentation |
+| Escape | Return to the live presentation (in the Remote view: close it) |
 | Cmd+Right / Cmd+Left | Next / previous slide (Presentation menu on Mac) |
 | Cmd+Down / Cmd+Up | Next / previous presentation (Presentation menu on Mac) |
 | Cmd+R | Refresh everything from ProPresenter |
+
+The arrow keys, Space and Return work in the Remote view too. On Mac, opening the Remote view switches the window to full screen; closing it switches back.
 
 ## Requirements
 

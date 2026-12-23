@@ -148,3 +148,7 @@ Notes for future work:
 
 ### Batch 16 - Remote View Preloading (DONE)
 - [x] 107. Remote view no longer shows a blurry picture after each Next/Previous: the full-size (1280 px) pictures of the next, previous and next-but-one slides are preloaded (`slidesToPreload`, `ThumbnailImage.preload`), one at a time and still only after the 0.7 s quiet period that follows a trigger. A started request is shared and always finished, so moving onto a slide being preloaded doesn't restart it. Full-size pictures have their own 30-picture cache; the wait before fetching one that isn't preloaded went from 1 s to 0.3 s. Checked against a mock ProPresenter (one request at a time, 300 ms per large picture), not a real one
+
+### Batch 17 - Remote View on Mac & Keys (DONE)
+- [x] 108. Mac: Remote replaces the main window's content and switches it to native full screen (it was a small sheet); closing it leaves full screen again unless the window already was. The slide card has no width cap on Mac. `RemoteView` takes `onClose` instead of `dismiss`, which would close the window. Supersedes item 62. Full screen not yet tried on a real Mac screen
+- [x] 109. Arrow keys, Space and Return work in Remote on Mac and iPad: the grid's key handling is now the shared `slideKeys` modifier (ContentView.swift), which also takes focus when its view appears. Escape closes Remote (Done also has the `.cancelAction` shortcut). Arrow keys tested on an iPad simulator against a mock ProPresenter; Escape could not be, since the simulator's UI tests never deliver it to the app

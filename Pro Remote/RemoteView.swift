@@ -1,11 +1,19 @@
 import SwiftUI
 
-/// A full-screen "remote" for running the service from an iPad: the live slide large on top,
+/// A full-screen "remote" for running the service from an iPad or Mac: the live slide large on top,
 /// big transport buttons along the bottom. Deliberately has no slide strip — the main grid
 /// already does that job.
 struct RemoteView: View {
     @Environment(ProPresenterViewModel.self) private var viewModel
-    @Environment(\.dismiss) private var dismiss
+    /// Closes the view. Not `dismiss`: on Mac this is the window's own content, and that would close the window.
+    let onClose: () -> Void
+
+    /// Widest the slide card gets. A Mac screen has room to fill.
+    #if os(macOS)
+    private static let maxCardWidth: CGFloat = .infinity
+    #else
+    private static let maxCardWidth: CGFloat = 940
+    #endif
 
     private var nextPresentation: Presentation? {
         guard let current = viewModel.selectedPresentation,
@@ -52,10 +60,13 @@ struct RemoteView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    // The standard cancel key, so Escape closes this even if the view has lost focus.
+                    Button("Done", action: onClose)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
         }
+        .slideKeys(onEscape: onClose)
         .animation(.easeInOut(duration: 0.2), value: viewModel.liveSlideIndex)
         .task(id: preloadKey) {
             let urls = preloadKey.urls
@@ -74,7 +85,7 @@ struct RemoteView: View {
             GeometryReader { geo in
                 let fitted = (geo.size.height - 48) * 16 / 9 + 20
                 slideCard(slide)
-                    .frame(width: max(0, min(940, geo.size.width, fitted)))
+                    .frame(width: max(0, min(Self.maxCardWidth, geo.size.width, fitted)))
                     .frame(width: geo.size.width, height: geo.size.height)
             }
         } else if let selected = viewModel.selectedPresentation, !viewModel.livePresentationUUID.isEmpty {
@@ -250,7 +261,7 @@ struct RemoteView: View {
 }
 
 #Preview {
-    RemoteView()
+    RemoteView(onClose: {})
         .environment(ProPresenterViewModel())
         .preferredColorScheme(.dark)
 }
