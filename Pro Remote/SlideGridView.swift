@@ -32,17 +32,29 @@ final class ThumbnailLoader: @unchecked Sendable {
         return true
     }
 
-    private func finish() {
+    func finish() {
         lock.lock(); defer { lock.unlock() }
         inFlight -= 1
     }
 
+    /// Waits for a free slot outside the quiet period. False if the task was cancelled meanwhile;
+    /// after true, the caller must call `fetch(_:)`, which gives the slot back, or `finish()`.
+    func waitForTurn() async -> Bool {
+        while !Task.isCancelled {
+            if tryStart() { return true }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        return false
+    }
+
     /// The picture's bytes, or nil if it failed, wasn't a 200, or the task was cancelled while waiting.
     func data(for url: URL) async -> Data? {
-        while !tryStart() {
-            try? await Task.sleep(for: .milliseconds(30))
-            if Task.isCancelled { return nil }
-        }
+        guard await waitForTurn() else { return nil }
+        return await fetch(url)
+    }
+
+    /// Makes the request in a slot already obtained from `waitForTurn()`.
+    func fetch(_ url: URL) async -> Data? {
         defer { finish() }
         // Skip the HTTP cache too: a refresh must show what ProPresenter has now.
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -68,7 +80,12 @@ struct ThumbnailImage: View {
     @State private var loadedURL: URL?
 
     /// A full refresh forgets every picture so edits made in ProPresenter show up.
-    static func clearCache() { cache.removeAllObjects() }
+    static func clearCache() {
+        cache.removeAllObjects()
+        largeCache.removeAllObjects()
+        largeLoads.removeAll()
+        cacheEpoch += 1
+    }
 
     private struct LoadKey: Equatable {
         let url: URL?
@@ -80,6 +97,59 @@ struct ThumbnailImage: View {
         c.countLimit = 300
         return c
     }()
+
+    /// Full-size pictures (`?quality=`) are kept apart: they take about 4 MB each once decoded, and
+    /// shouldn't push the grid's small ones out.
+    private static let largeCache: NSCache<NSURL, AnyObject> = {
+        let c = NSCache<NSURL, AnyObject>()
+        c.countLimit = 30
+        return c
+    }()
+
+    /// Full-size requests under way, so the view and the preloader share one request per picture.
+    private static var largeLoads: [URL: Task<Image?, Never>] = [:]
+    /// Changes when the cache is cleared, so a request begun before that can't refill it with an old picture.
+    private static var cacheEpoch = 0
+
+    private static func store(for url: URL) -> NSCache<NSURL, AnyObject> {
+        url.query() == nil ? cache : largeCache
+    }
+
+    /// Loads full-size pictures into the cache one at a time, in order, so a slide click never has
+    /// more than one of them in front of it.
+    static func preload(_ urls: [URL]) async {
+        for url in urls {
+            if Task.isCancelled { return }
+            _ = await loadLarge(url)
+        }
+    }
+
+    /// Once its request has gone out, a picture is always finished and cached, even if the caller is
+    /// cancelled: moving to the slide being preloaded must not throw away a half-done render.
+    private static func loadLarge(_ url: URL) async -> Image? {
+        if let cached = platformImage(for: url) { return cached }
+        if let running = largeLoads[url] { return await running.value }
+        // Only the wait for a turn is abandoned on cancellation.
+        guard await ThumbnailLoader.shared.waitForTurn() else { return nil }
+        // The preloader or the view may have started the same picture during the wait.
+        if let running = largeLoads[url] {
+            ThumbnailLoader.shared.finish()
+            return await running.value
+        }
+        if let cached = platformImage(for: url) {
+            ThumbnailLoader.shared.finish()
+            return cached
+        }
+        let epoch = cacheEpoch
+        let load = Task { () -> Image? in
+            let data = await ThumbnailLoader.shared.fetch(url)
+            guard epoch == cacheEpoch else { return nil }
+            largeLoads[url] = nil
+            return data.flatMap { decode(data: $0, url: url) }
+        }
+        largeLoads[url] = load
+        return await load.value
+    }
 
     var body: some View {
         Group {
@@ -117,21 +187,26 @@ struct ThumbnailImage: View {
                 try? await Task.sleep(for: delay)
                 if Task.isCancelled { return }
             }
-            guard let data = await ThumbnailLoader.shared.data(for: url) else { return }
-            if let decoded = Self.decode(data: data, url: url) {
-                image = decoded
-                loadedURL = url
+            let loaded: Image?
+            if url.query() != nil {
+                loaded = await Self.loadLarge(url)
+            } else {
+                loaded = await ThumbnailLoader.shared.data(for: url).flatMap { Self.decode(data: $0, url: url) }
             }
+            // A full-size load finishes even when this view has moved on to another slide.
+            guard let loaded, !Task.isCancelled else { return }
+            image = loaded
+            loadedURL = url
         }
     }
 
     private static func platformImage(for url: URL) -> Image? {
         #if canImport(UIKit)
-        if let img = cache.object(forKey: url as NSURL) as? UIImage {
+        if let img = store(for: url).object(forKey: url as NSURL) as? UIImage {
             return Image(uiImage: img)
         }
         #else
-        if let img = cache.object(forKey: url as NSURL) as? NSImage {
+        if let img = store(for: url).object(forKey: url as NSURL) as? NSImage {
             return Image(nsImage: img)
         }
         #endif
@@ -141,11 +216,11 @@ struct ThumbnailImage: View {
     private static func decode(data: Data, url: URL) -> Image? {
         #if canImport(UIKit)
         guard let img = UIImage(data: data) else { return nil }
-        cache.setObject(img, forKey: url as NSURL)
+        store(for: url).setObject(img, forKey: url as NSURL)
         return Image(uiImage: img)
         #else
         guard let img = NSImage(data: data) else { return nil }
-        cache.setObject(img, forKey: url as NSURL)
+        store(for: url).setObject(img, forKey: url as NSURL)
         return Image(nsImage: img)
         #endif
     }

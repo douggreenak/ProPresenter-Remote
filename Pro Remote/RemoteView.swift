@@ -14,6 +14,23 @@ struct RemoteView: View {
         return viewModel.playlistItems[idx + 1]
     }
 
+    private static let previewQuality = 1280
+    /// Short pause before fetching full-size pictures, so racing through slides doesn't render each one.
+    private static let settleDelay: Duration = .milliseconds(300)
+
+    private struct PreloadKey: Equatable {
+        let urls: [URL]
+        let generation: Int
+    }
+
+    /// The full-size pictures Next and Previous can bring up, the slide on screen first.
+    private var preloadKey: PreloadKey {
+        PreloadKey(
+            urls: viewModel.slidesToPreload.compactMap { viewModel.thumbnailURL(for: $0, quality: Self.previewQuality) },
+            generation: viewModel.contentGeneration
+        )
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -40,6 +57,11 @@ struct RemoteView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.liveSlideIndex)
+        .task(id: preloadKey) {
+            let urls = preloadKey.urls
+            try? await Task.sleep(for: Self.settleDelay)
+            await ThumbnailImage.preload(urls)
+        }
     }
 
     // MARK: - Preview
@@ -84,8 +106,8 @@ struct RemoteView: View {
     private func slideCard(_ slide: Slide) -> some View {
         VStack(spacing: 0) {
             Group {
-                if let url = viewModel.thumbnailURL(for: slide, quality: 1280) {
-                    ThumbnailImage(url: url, placeholder: viewModel.thumbnailURL(for: slide), delay: .seconds(1))
+                if let url = viewModel.thumbnailURL(for: slide, quality: Self.previewQuality) {
+                    ThumbnailImage(url: url, placeholder: viewModel.thumbnailURL(for: slide), delay: Self.settleDelay)
                 } else {
                     Rectangle()
                         .fill(LinearGradient(colors: [Color(white: 0.08), Color(white: 0.04)], startPoint: .top, endPoint: .bottom))

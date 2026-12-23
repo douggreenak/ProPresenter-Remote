@@ -920,6 +920,18 @@ final class ProPresenterViewModel {
         await selectPresentation(playlistItems[idx - 1])
     }
 
+    /// The slide on screen, then the ones Next and Previous lead to, then the one after next - in the
+    /// order their pictures are most likely to be needed. On an item that isn't live yet, Next starts
+    /// its first slide.
+    var slidesToPreload: [Slide] {
+        guard let pres = selectedPresentation else { return [] }
+        let currentIndex = isViewingLivePresentation ? liveSlideIndex : -1
+        let playable = pres.slides.filter { $0.enabled && isPlayable($0) }
+        let next = playable.filter { $0.index > currentIndex }.prefix(2)
+        let previous = playable.last { $0.index < currentIndex }
+        return [currentSlide, next.first, previous, next.dropFirst().first].compactMap { $0 }
+    }
+
     func thumbnailURL(for slide: Slide?, quality: Int? = nil) -> URL? {
         guard let slide, let pres = selectedPresentation else { return nil }
         // Prefer the arrangement-scoped playlist endpoint: it respects the playlist's pinned
