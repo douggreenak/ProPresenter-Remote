@@ -1,6 +1,6 @@
 Pro Remote for macOS
-Built:    2026-12-23 15:35 AKST
-Source:   commit ed7e6fa
+Built:    2026-12-23 16:34 AKST
+Source:   commit 446f314
 Archs:    x86_64 arm64
 Needs:    macOS 26.4 or later
 Signed:   Apple Development: Andrew Chapman (S3227497RG) - team THW3L89YM6
