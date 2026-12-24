@@ -236,7 +236,23 @@ struct SlideGridView: View {
     private var columns: [GridItem] {
         let compactDefault: CGFloat = 140
         let minimum: CGFloat = sizeClass == .compact ? max(compactDefault, CGFloat(slideMinWidth) * 0.7) : CGFloat(slideMinWidth)
-        return [GridItem(.adaptive(minimum: minimum, maximum: 400), spacing: 8)]
+        #if os(macOS)
+        // No upper limit: the tiles share the full width, however far the zoom goes.
+        let maximum = CGFloat.infinity
+        #else
+        let maximum: CGFloat = 400
+        #endif
+        return [GridItem(.adaptive(minimum: minimum, maximum: maximum), spacing: 8)]
+    }
+
+    /// Picture width to ask ProPresenter for when the tiles are too big for its default 400 px; nil
+    /// for the default. Kept below Remote's size because each one takes ProPresenter longer to render.
+    private var largeTileQuality: Int? {
+        #if os(macOS)
+        slideMinWidth > 350 ? 800 : nil
+        #else
+        nil
+        #endif
     }
 
     var body: some View {
@@ -252,7 +268,8 @@ struct SlideGridView: View {
                             ForEach(presentation.slides) { slide in
                                 SlideCell(
                                     slide: slide,
-                                    thumbnailURL: viewModel.thumbnailURL(for: slide),
+                                    thumbnailURL: viewModel.thumbnailURL(for: slide, quality: largeTileQuality),
+                                    placeholderURL: largeTileQuality == nil ? nil : viewModel.thumbnailURL(for: slide),
                                     isLive: viewModel.isViewingLivePresentation && slide.index == viewModel.liveSlideIndex
                                 ) {
                                     Task { await viewModel.triggerSlide(at: slide.index) }
@@ -553,6 +570,8 @@ struct SlideGridView: View {
 private struct SlideCell: View {
     let slide: Slide
     let thumbnailURL: URL?
+    /// The default-size picture, shown while a larger `thumbnailURL` loads.
+    let placeholderURL: URL?
     let isLive: Bool
     let onTap: () -> Void
 
@@ -583,7 +602,11 @@ private struct SlideCell: View {
             VStack(alignment: .leading, spacing: 0) {
                 Group {
                     if thumbnailURL != nil {
-                        ThumbnailImage(url: thumbnailURL)
+                        ThumbnailImage(
+                            url: thumbnailURL,
+                            placeholder: placeholderURL,
+                            delay: placeholderURL == nil ? .zero : .milliseconds(300)
+                        )
                     } else {
                         slidePlaceholder
                     }

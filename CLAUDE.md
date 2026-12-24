@@ -152,3 +152,6 @@ Notes for future work:
 ### Batch 17 - Remote View on Mac & Keys (DONE)
 - [x] 108. Mac: Remote replaces the main window's content and switches it to native full screen (it was a small sheet); closing it leaves full screen again unless the window already was. The slide card has no width cap on Mac. `RemoteView` takes `onClose` instead of `dismiss`, which would close the window. Supersedes item 62. Full screen, keys and Escape tested on a Mac against a mock ProPresenter
 - [x] 109. Arrow keys, Space and Return work in Remote on Mac and iPad: the grid's key handling is now the shared `slideKeys` modifier (ContentView.swift), which also takes focus when its view appears. Escape closes Remote (Done also has the `.cancelAction` shortcut). Arrow keys tested on an iPad simulator against a mock ProPresenter; Escape could not be, since the simulator's UI tests never deliver it to the app
+
+### Batch 18 - Bigger Mac Tiles (DONE)
+- [x] 110. Mac zoom goes up to 700 (was 350) and tiles have no 400 pt cap. Above 350 the grid asks ProPresenter for 800 px pictures (`largeTileQuality`), showing the default ones meanwhile. iPad and iPhone are unchanged

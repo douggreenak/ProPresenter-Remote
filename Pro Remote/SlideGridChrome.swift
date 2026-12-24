@@ -11,8 +11,9 @@ struct ZoomControl: View {
                 .font(.system(size: 11))
                 .foregroundColor(Color(white: macIconWhite))
             #if os(macOS)
+            // Up to 700: about the narrowest the grid gets, so one tile always fits.
             // No `step`: on the Mac a stepped slider draws a row of tick marks under the track.
-            Slider(value: Binding(get: { slideMinWidth }, set: { slideMinWidth = ($0 / 10).rounded() * 10 }), in: 120...350)
+            Slider(value: Binding(get: { slideMinWidth }, set: { slideMinWidth = ($0 / 10).rounded() * 10 }), in: 120...700)
                 .tint(ProPresenterViewModel.liveColor)
                 .frame(width: 100)
                 .accessibilityLabel("Slide size")
