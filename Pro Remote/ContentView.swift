@@ -167,18 +167,13 @@ struct ContentView: View {
                     #if os(macOS)
                     // Left to right: what you're looking at, then connection, then tools. Fixed spacers
                     // keep each group in its own glass capsule instead of one crowded strip.
-                    ToolbarItem(placement: .automatic) {
-                        if let presentation = viewModel.selectedPresentation {
-                            PresentationStatusBadges(presentation: presentation)
-                        }
-                    }
-                    .sharedBackgroundVisibility(.hidden)
+                    statusBadgesItem
 
                     ToolbarItem(placement: .automatic) {
                         ZoomControl()
                     }
 
-                    ToolbarSpacer(.fixed, placement: .automatic)
+                    MacToolbarGap()
                     #endif
 
                     ToolbarItem(placement: .automatic) {
@@ -192,7 +187,7 @@ struct ContentView: View {
                     }
 
                     #if os(macOS)
-                    ToolbarSpacer(.fixed, placement: .automatic)
+                    MacToolbarGap()
                     #endif
 
                     ToolbarItem(placement: .automatic) {
@@ -236,7 +231,7 @@ struct ContentView: View {
                     }
 
                     #if os(macOS)
-                    ToolbarSpacer(.fixed, placement: .automatic)
+                    MacToolbarGap()
                     #endif
 
                     ToolbarItem(placement: .automatic) {
@@ -281,7 +276,40 @@ struct ContentView: View {
             }
         }
     }
+
+    #if os(macOS)
+    /// The status capsules bring their own backgrounds, so they opt out of the toolbar's glass.
+    /// Before macOS 26 toolbars have no glass to opt out of.
+    @ToolbarContentBuilder
+    private var statusBadgesItem: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .automatic) { statusBadges }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .automatic) { statusBadges }
+        }
+    }
+
+    @ViewBuilder
+    private var statusBadges: some View {
+        if let presentation = viewModel.selectedPresentation {
+            PresentationStatusBadges(presentation: presentation)
+        }
+    }
+    #endif
 }
+
+#if os(macOS)
+/// Splits toolbar buttons into separate glass capsules. Before macOS 26 there are no capsules, and the
+/// standard toolbar spacing is used.
+private struct MacToolbarGap: ToolbarContent {
+    var body: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .automatic)
+        }
+    }
+}
+#endif
 
 // MARK: - Slide Keys
 

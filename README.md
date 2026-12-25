@@ -4,6 +4,16 @@ A native SwiftUI remote control app for [ProPresenter 7](https://renewedvision.c
 
 Browse playlists, view slide thumbnails, trigger slides, and monitor the live output -- all from a fast, dark-themed interface that connects over your local network via ProPresenter's built-in REST API. It can also show your [Bitfocus Companion](https://bitfocus.io/companion) buttons as a native virtual Stream Deck.
 
+## Screenshots
+
+**Mac**
+
+<img src="Screenshots/mac.png" alt="Pro Remote on a Mac: playlist sidebar, slide grid with the live slide outlined in orange, and transport buttons" width="800">
+
+| iPad | iPhone |
+|:---:|:---:|
+| <img src="Screenshots/ipad.png" alt="Pro Remote on an iPad: playlists beside the slide grid" width="480"> | <img src="Screenshots/iphone.png" alt="Pro Remote on an iPhone: slide grid with transport buttons below" width="300"> |
+
 ## Get the Mac app
 
 A ready-to-run Mac build is in [`Releases/`](Releases/) -- download `Pro-Remote-macOS.zip`, unzip it, and drag **Pro Remote.app** to your Applications folder. No Xcode needed.
@@ -48,7 +58,8 @@ The arrow keys, Space and Return work in the Remote view too. On Mac, opening th
 
 ## Requirements
 
-- macOS 26.4+ / iOS 26.4+ / iPadOS 26.4+
+- macOS 15 Sequoia or later (the Liquid Glass look needs macOS 26 or later; Sequoia gets standard Mac buttons)
+- iOS 26.4+ / iPadOS 26.4+
 - Xcode 26.4+ (only to build from source)
 - ProPresenter 7 with the Network API enabled
 - Both devices on the same local network
@@ -115,7 +126,7 @@ The app is built with modern Swift concurrency and SwiftUI:
 | `KeepScreenAwake.swift` | Keeps the screen on while the app is in use |
 | `NotesView.swift` | Current/next slide preview with notes (not currently shown in the UI) |
 
-Other folders: `Scripts/` (build script for the Mac app), `Releases/` (the built Mac app), `Pro RemoteUITests/` (UI tests that drive a real ProPresenter -- they trigger real slides, so only run them when no service is in progress).
+Other folders: `Screenshots/` (the pictures above, taken against a mock ProPresenter), `Scripts/` (build script for the Mac app), `Releases/` (the built Mac app), `Pro RemoteUITests/` (UI tests that drive a real ProPresenter -- they trigger real slides, so only run them when no service is in progress).
 
 ## Troubleshooting
 

@@ -677,13 +677,20 @@ private struct SlideCell: View {
 
 #if os(macOS)
 private extension View {
-    /// Native Liquid Glass buttons for the transport bar; the main action gets the orange accent.
+    /// Native buttons for the transport bar: Liquid Glass on macOS 26 and later, standard bordered
+    /// buttons before that. The main action gets the orange accent.
     @ViewBuilder
     func macTransportStyle(prominent: Bool) -> some View {
-        if prominent {
-            self.buttonStyle(.glassProminent).tint(ProPresenterViewModel.liveColor)
+        if #available(macOS 26.0, *) {
+            if prominent {
+                self.buttonStyle(.glassProminent).tint(ProPresenterViewModel.liveColor)
+            } else {
+                self.buttonStyle(.glass)
+            }
+        } else if prominent {
+            self.buttonStyle(.borderedProminent).tint(ProPresenterViewModel.liveColor)
         } else {
-            self.buttonStyle(.glass)
+            self.buttonStyle(.bordered)
         }
     }
 }

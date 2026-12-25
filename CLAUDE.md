@@ -155,3 +155,7 @@ Notes for future work:
 
 ### Batch 18 - Bigger Mac Tiles (DONE)
 - [x] 110. Mac zoom goes up to 700 (was 350) and tiles have no 400 pt cap. Above 350 the grid asks ProPresenter for 800 px pictures (`largeTileQuality`), showing the default ones meanwhile. iPad and iPhone are unchanged
+
+### Batch 19 - macOS Sequoia & Screenshots (DONE)
+- [x] 111. Mac deployment target is 15.0 (was 26.4; iOS and visionOS are unchanged). The macOS 26-only pieces are behind `#available(macOS 26.0, *)`: toolbar spacers (`MacToolbarGap`), `sharedBackgroundVisibility` (`statusBadgesItem`) and the glass transport buttons (`macTransportStyle`; Sequoia gets bordered / orange borderedProminent). On macOS 27 a before/after window capture of the main screen is pixel-identical. Not run on a real Sequoia Mac: only compiled for it, with the fallback branches forced on under macOS 27. New Mac code must keep to macOS 15 APIs or add a fallback
+- [x] 112. README screenshots (`Screenshots/`) of the Mac, iPad and iPhone, taken against a mock ProPresenter with public-domain hymn text, so no real service content is shown
