@@ -11,7 +11,7 @@
 3. Drag **Pro Remote.app** into your **Applications** folder (or anywhere you like - Downloads works too).
 4. Open it. The first time, macOS will probably refuse - see the next section.
 
-**Requires** macOS 26.4 or later. It runs on both Apple Silicon and Intel Macs.
+**Requires** macOS 15 Sequoia or later. It runs on both Apple Silicon and Intel Macs.
 
 ## First launch: "Pro Remote can't be opened"
 
